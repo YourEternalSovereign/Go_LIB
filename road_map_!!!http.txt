@@ -1,0 +1,73 @@
+Handle   ✅   (маршрут -> готовый handler)
+HandleFunc   ✅   (маршрут -> функция handler)
+ListenAndServe   ✅   (запуск HTTP-сервера на адресе/порту)
+Request   ✅  (входящий HTTP-запрос)
+ResponseWriter   ✅   (через него отправляем ответ клиенту)
+Header    ✅  (HTTP-заголовки запроса/ответа)
+ServeMux    ✅  (маршрутизатор, который хранит маршруты))
+FileServer   ✅   (раздача файлов из папки)
+Dir    ✅   (какую папку с файлами использовать)
+URL.Query    ✅   (получить query-параметры из URL)
+
+Server  ✅   !!!
+  srv := &http.Server{
+    Addr
+    (на каком адресе/порту слушать сервер)
+    Handler
+    (кто обрабатывает входящие запросы)
+    ReadTimeout
+    (максимум времени на чтение запроса)
+    WriteTimeout
+    (максимум времени на отправку ответа)
+    IdleTimeout
+    (сколько держать keep-alive соединение без дела)
+    ReadHeaderTimeout
+    (сколько ждать только заголовки запроса)
+    TLSConfig
+    (настройки HTTPS/TLS)
+  }
+
+Client  ✅  !!!
+  client := &http.Client{
+    Timeout
+    (максимум времени на весь HTTP-запрос)
+    Transport
+    (низкоуровневые настройки отправки запросов)
+    CheckRedirect
+    (как клиент должен вести себя при redirect)
+    Jar
+    (хранилище cookies между запросами)
+  }
+
+NewRequestWithContext ✅ (создать исходящий HTTP-запрос с context)
+      req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+
+PathValue ✅ (получить значение параметра из пути)
+      mux.HandleFunc("GET /user/{name}", func(w http.ResponseWriter, r *http.Request) {
+        name := r.PathValue("name")
+        w.Write([]byte("Hello, " + name))
+      })
+
+TLSConfig ✅ (настройки HTTPS/TLS для сервера)
+      Addr: ":8443",
+      Handler: mux,
+      TLSConfig: &tls.Config{
+        MinVersion: tls.VersionTLS12,
+      },
+ListenAndServeTLS ✅ (запустить HTTPS-сервер с сертификатом и ключом)
+      http.ListenAndServeTLS(":8443", "cert.pem", "key.pem", mux)
+
+ #################################
+
+Redirect
+NotFound
+SetCookie, Cookie
+ParseForm, FormValue
+MaxBytesReader
+TimeoutHandler
+Request.Context
+MethodGet, MethodPost, MethodPut, MethodOptions
+ServeFile
+
+
+//http.Handle("/main/", http.StripPrefix("/main/", http.FileServer(http.Dir("main"))))

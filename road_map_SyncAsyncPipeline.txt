@@ -1,0 +1,104 @@
+goroutine ✅ (запуск worker и фоновых задач параллельно)
+
+      //go fmt.Print()
+
+channel ✅ (очередь задач и обмен сигналами между goroutine)
+
+      ch := make(chan int)
+
+buffered channel ✅ (очередь с ограниченным размером, как у вас в jobs)
+
+      ch := make(chan int, 3)
+      //если попытаться отправить 4-е значение до чтения, код будет ждать
+
+select ✅ (ждать несколько событий: context, timeout, канал, ticker)
+
+      select {
+      case msg := <-ch:
+        fmt.Println(msg)
+      case <-time.After(2 * time.Second):
+        fmt.Println("timeout")
+      }
+
+
+close ✅ (понимать, когда канал закрывают и что это значит)
+sync/atomic ✅ (счетчики и метрики без обычного mutex)
+
+      var counter atomic.Int64
+      var wg sync.WaitGroup
+
+      for i := 0; i < 1000; i++ {
+        wg.Add(1)
+        go func() {
+          defer wg.Done()
+          counter.Add(1)
+        }()
+      }
+
+      wg.Wait()
+      fmt.Println(counter.Load())
+
+sync.Mutex ✅ (обычная блокировка goroutine)
+
+      var mu sync.Mutex
+      counter := 0
+      var wg sync.WaitGroup
+      for i := 0; i < 1000; i++ {
+        wg.Add(1)
+        go func() {
+          defer wg.Done()
+          mu.Lock()
+          counter++
+          mu.Unlock()
+        }()
+      }
+      wg.Wait()
+
+sync.RWMutex ✅ (разделение чтения и записи для общих структур)
+
+      var mu sync.RWMutex
+      data := map[string]int{
+        "a": 10,
+      }
+      mu.RLock()
+      fmt.Println(data["a"])
+      mu.RUnlock()
+      mu.Lock()
+      data["b"] = 20
+      mu.Unlock()
+      mu.RLock()
+      fmt.Println(data["b"])
+      mu.RUnlock()
+
+      //RLock() / RUnlock() для чтения
+      //Lock() / Unlock() для записи
+
+
+sync.WaitGroup ✅ (дождаться завершения нескольких goroutine)
+
+      var wg sync.WaitGroup
+      for i := 0; i < 3; i++{
+        wg.Add(1)
+        go func(n int){
+          defer wg.Done()
+          fmt.Println(n)
+        }(i)
+      }
+      wg.Wait()
+
+sync.Once ✅ (выполнить код только один раз)
+
+      var once sync.Once
+      once.Do(func() {
+        fmt.Println("init")
+      })
+
+worker pool ✅ (фиксированное число worker goroutine на очередь задач)
+producer / consumer ✅ (одни создают задачи, другие их обрабатывают)
+fan-out (один источник раздает задачи нескольким worker)
+fan-in (несколько goroutine складывают результаты в один канал)
+semaphore (ограничение числа одновременно работающих goroutine)
+
+      sem := make(chan struct{}, 3)
+
+ownership of data (подход, где данными владеет одна goroutine, а не все сразу)

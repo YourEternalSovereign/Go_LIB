@@ -1,0 +1,25 @@
+Marshal    ✅  (Go -> json)
+MarshalIndent   ✅  (Go -> красивый json)
+Unmarshal   ✅   (Json -> Go)
+Valid   ✅   (Корректный ли json?)
+NewDecoder   ✅  (создать декодер JSON из потока)                //
+Decode   ✅  (прочитать JSON из потока и превратить в Go-данные) // dec := json.NewDecoder(r.Body).Decode(&u)
+DisallowUnknownFields   ✅  (запретить лишние поля, которых нет в struct) dec.DisallowUnknownFields()
+UseNumber  ✅  (не превращать все числа сразу в float64, а хранить их как json.Number)
+NewEncoder   ✅  (создать encoder JSON для записи в поток)
+Encode   ✅  (превратить Go-данные в JSON и записать их в поток) // json.NewEncoder(w).Encode(user)
+SetIndent   ✅  (включить красивые отступы у Encoder)
+RawMessage  ✅  (хранить кусок JSON как есть, не разбирая сразу)
+Number  ✅  (num := m["age"].(json.Number))
+
+##################################################
+
+Compact
+Indent
+HTMLEscape
+Buffered
+More
+Token
+RawMessage
+Marshaler
+Unmarshaler

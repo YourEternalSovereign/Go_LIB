@@ -1,0 +1,29 @@
+Background   ✅   (базовый (пустой) контекст, от которого создаются все остальные контексты)
+TODO   ✅   (временный контекст-заглушка)
+WithCancel   ✅  (создать дочерний context, который можно отменить вручную)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+WithTimeout   ✅  (создать дочерний context, который сам отменится через d времени)
+
+      ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+      defer cancel()
+
+WithDeadline  ✅  (создать дочерний context, который сам отменится в конкретный момент времени)
+
+      deadline := time.Now().Add(2 * time.Second)
+      ctx, cancel := context.WithDeadline(context.Background(), deadline)
+      defer cancel()
+
+Done   ✅  (канал, который срабатывает, когда context отменен или истек по времени)
+Err   ✅  (показывает причину завершения context)
+Value
+
+      ctx := context.WithValue(context.Background(), key("userID"), 42)
+      ctx.Value(key("userID"))
+      //Чтобы передавать служебные данные, связанные с текущим запросом/операцией
+
+Request.Context   ✅  (context, связанный с HTTP-запросом)
+Canceled ✅ (ошибка: context был отменен вручную или родителем)
+DeadlineExceeded ✅ (ошибка: у context вышло время)

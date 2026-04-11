@@ -1,0 +1,52 @@
+DB  ✅   (основной объект, через который Go-программа работает с БД)
+
+      var db *sql.DB
+
+Open  ✅   (создать *sql.DB)
+
+      sql.Open("mysql", "user:pass@tcp(localhost:3306)/app")
+
+PingContext  ✅  (проверить, что БД отвечает)
+QueryContext  ✅  (получить много строк)
+QueryRowContext  ✅  (получить одну строку)
+ExecContext  ✅  (INSERT/UPDATE/DELETE)
+
+      res, err := db.ExecContext(ctx,
+      "INSERT INTO users (name, email, age) VALUES (?, ?, ?)",
+      "Vova", "vova@mail.com", 18,
+    )
+
+
+Tx  ✅  (транзакция) (либо все либо никто)
+BeginTx  ✅  (начать транзакцию)
+
+      tx, err := db.BeginTx(ctx, nil)
+
+Commit  ✅  (подтвердить транзакцию)
+Rollback  ✅  (откатить транзакцию)
+
+
+      _, err = tx.ExecContext(ctx, "INSERT INTO users (name, email, age) VALUES (?, ?, ?)", "Vova", "vova@mail.com", 18)
+      if err != nil {
+        tx.Rollback()
+        log.Fatal(err)
+      }
+RowsAffected  ✅  (сколько строк затронуто)
+
+
+NullString ✅ (NULL-строка из БД)
+
+      if name.Valid {fmt.Println("Отчество:", name.String)}
+      else  {fmt.Println("Отчество отсутствует")}
+
+ErrNoRows  ✅  (строка не найдена)
+
+      err := db.QueryRow("SELECT name FROM users WHERE id = ?", 999).Scan(&name)
+        if err == sql.ErrNoRows
+
+SetMaxOpenConns  ✅  (лимит открытых соединений)
+
+      db.SetMaxOpenConns(25)
+
+SetMaxIdleConns  ✅ (лимит idle-соединений) (может держать без работы)
+SetConnMaxLifetime  ✅  (срок жизни соединения)

@@ -1,0 +1,44 @@
+Join  ✅  (склеить части пути в один нормальный путь для текущей ОС)
+
+      path := filepath.Join("tests", "ci", "topic1", "test1_1.cpp")
+      // mac/linux: tests/ci/topic1/test1_1.cpp
+      // windows: tests\ci\topic1\test1_1.cpp
+
+Base   ✅  (получить последний элемент пути: имя файла или последнюю папку)
+
+      name := filepath.Base("/app/tests/input.txt")
+      // input.txt
+
+Dir  ✅ (получить путь к родительской папке)
+
+      dir := filepath.Dir("/app/tests/input.txt")
+      // /app/tests
+
+Ext  ✅ (получить расширение файла)
+
+      ext := filepath.Ext("/app/tests/input.txt")
+      // .txt
+
+Clean ✅ (нормализовать путь: убрать лишние /, . и правильно обработать ..)
+
+      p := filepath.Clean("tests/./ci//topic1/../topic2")
+      // tests/ci/topic2
+
+
+Abs  ✅  (превратить относительный путь в абсолютный)
+WalkDir ✅ (обойти все файлы и папки внутри директории)
+
+      	err := filepath.WalkDir(".vscode", func(path string, d fs.DirEntry, err error) error {
+
+Glob  ✅ (найти файлы по шаблону)
+
+      matches, err := filepath.Glob("tests/ci/topic1/*.cpp")
+
+Rel  ✅  (получить относительный путь от одной папки к другой)
+Split  ✅ (разделить путь на папку и имя файла)
+
+      dir, file := filepath.Split("/app/tests/input.txt")
+      // dir  = /app/tests/
+      // file = input.txt
+
+IsAbs ✅ (проверить, является ли путь абсолютным)
