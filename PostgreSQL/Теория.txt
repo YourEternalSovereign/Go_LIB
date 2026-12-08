@@ -1,0 +1,403 @@
+SQL / POSTGRESQL — КРАТКАЯ ШПАРГАЛКА
+По нашим занятиям, 04.11.2026. Примеры независимы: не запускать весь файл сразу.
+SQL ниже местами меняет/удаляет данные. Обзор темы не равен её устойчивому освоению.
+
+1. ТАБЛИЦЫ И ОСНОВЫ
+PostgreSQL — сервер СУБД, DataGrip — клиент. База -> схема -> таблицы/функции.
+Наши products: id, name, price, stock, is_active, category_id.
+categories: id, name; products.category_id -> categories.id.
+price допускает NULL; stock NOT NULL CHECK(stock >= 0); price CHECK(price >= 0).
+Текущие остатки и балансы после опытов проверять, а не предполагать.
+-- комментарий; /* многострочный комментарий */.
+
+2. SELECT, WHERE, ORDER BY
+SELECT id, name, price * stock AS total
+FROM products
+WHERE is_active AND stock > 0
+ORDER BY price DESC NULLS LAST, id ASC
+LIMIT 10 OFFSET 0;
+Одна строка — товар. AS — псевдоним. SELECT возможен и без FROM.
+Выражения SELECT не выполняются как последовательные присваивания.
+WHERE оставляет только true; AND приоритетнее OR, используй скобки.
+BETWEEN включает границы; IN — принадлежность набору.
+LIKE: % — любое количество символов, _ — один; ILIKE — без учёта регистра.
+Пример: name ILIKE '%камера%'.
+Без ORDER BY порядок не гарантирован. Направление указывается для каждого ключа.
+NULLS FIRST/LAST размещает NULL в начале/конце, не удаляет строки.
+По умолчанию ASC NULLS LAST; DESC NULLS FIRST. При равенстве добавляй id.
+Сортировать по невыведенному столбцу можно, но GROUP BY/DISTINCT имеют ограничения.
+Псевдоним SELECT доступен в ORDER BY самостоятельно, не в WHERE/HAVING того же уровня.
+Порядок записи: SELECT FROM JOIN/ON WHERE GROUP BY HAVING ORDER BY LIMIT.
+Логически: FROM/JOIN -> WHERE -> группы/агрегаты -> HAVING -> окна -> SELECT
+-> DISTINCT -> ORDER BY -> LIMIT. Физическое выполнение выбирает планировщик.
+
+3. NULL, COALESCE, CASE
+NULL — неизвестно/отсутствует, не 0 и не ''. = NULL и даже NULL = NULL дают unknown.
+Нужно IS NULL / IS NOT NULL. Арифметика с NULL обычно даёт NULL.
+NOT IN с NULL в наборе может дать unknown. WHERE/ON принимают только true.
+COALESCE(a,b,0) — первое не-NULL. COALESCE(x,NULL) ничего не меняет.
+Неизвестную цену нельзя автоматически считать нулём во всех бизнес-задачах.
+COALESCE в SELECT не меняет проверку исходного значения в WHERE.
+CASE WHEN NOT is_active THEN 'inactive' WHEN stock=0 THEN 'empty' ELSE 'ready' END
+CASE выбирает первую true-ветку.
+num_nulls(a,b,c) > 0 — хотя бы один аргумент NULL; NULL IN(a,b) так не работает.
+
+4. АГРЕГАТЫ И GROUP BY
+COUNT(*) — строки; COUNT(price) — известные цены; COUNT(id) — позиции каталога.
+SUM(stock) — штуки; SUM(price * stock) — денежная стоимость остатков.
+SUM/AVG/MIN/MAX пропускают NULL; AVG делит на число известных значений.
+На пустом наборе COUNT=0, SUM/AVG/MIN/MAX обычно NULL.
+SELECT category_id, COUNT(*), SUM(price*stock)
+FROM products WHERE is_active GROUP BY category_id HAVING COUNT(*) >= 2;
+Одна строка — категория. WHERE фильтрует исходные строки, HAVING — группы.
+GROUP BY по уникальному id оставляет группу на каждый товар.
+MAX(price) не выбирает целиком строку самого дорогого товара.
+
+5. JOIN
+FROM A ... JOIN B: A слева, B справа; положение в SELECT стороны не меняет.
+INNER JOIN = JOIN: совпавшие пары.
+LEFT: пары + несовпавшие строки A. RIGHT: пары + несовпавшие B.
+FULL: пары + несовпавшие обеих сторон. CROSS: все сочетания, без ON.
+У отсутствующей стороны столбцы NULL. Одна строка может дать много пар.
+FK для JOIN не обязателен. Самосоединение — одна таблица под разными псевдонимами.
+a.id < b.id убирает пары с собой и зеркальные повторы.
+SELECT c.id, c.name, COUNT(p.id), COALESCE(SUM(p.price*p.stock),0)
+FROM categories c
+LEFT JOIN products p ON p.category_id=c.id AND p.is_active AND p.stock>0
+GROUP BY c.id,c.name;
+Одна строка — категория, включая пустую. ON определяет пары, WHERE фильтрует итог.
+Условия p.* в WHERE могут удалить сохранённую пустую категорию.
+COUNT(p.id)=0 для пустой; COUNT(*) посчитает сохранённую строку как 1.
+ID категории брать из c.id, не p.category_id. COALESCE не восстановит удалённую строку.
+ON видит стороны текущего соединения, но не таблицу, присоединённую позже.
+
+6. ПОДЗАПРОСЫ И CTE
+SELECT * FROM products WHERE price > (SELECT AVG(price) FROM products);
+Скалярный подзапрос: один столбец; ноль строк -> NULL, больше одной -> ошибка.
+EXISTS(SELECT 1 FROM products p WHERE p.category_id=c.id) — есть ли строки.
+NOT EXISTS — отсутствие строк. Строка с NULL существует; SELECT 1 — условность.
+Коррелированный подзапрос зависит от текущей внешней строки:
+SELECT p.id, (SELECT AVG(other.price) FROM products other
+              WHERE other.category_id=p.category_id AND other.id<>p.id) AS peers_avg
+FROM products p;
+p — проверяемый товар, other — остальные. AVG(other.price), не AVG(p.price).
+WITH averages AS (
+  SELECT category_id,AVG(price) AS avg_price FROM products GROUP BY category_id
+)
+SELECT p.id,p.price,a.avg_price FROM products p
+JOIN averages a ON a.category_id=p.category_id WHERE p.price>a.avg_price;
+CTE — именованный промежуточный результат, не постоянная таблица и не гарантия ускорения.
+Несколько CTE через запятую. Всегда определяй смысл строки: товар, категория, пара, итог.
+
+7. НАБОРЫ И ОКОННЫЕ ФУНКЦИИ
+DISTINCT — убрать одинаковые строки.
+UNION — объединить без повторов; UNION ALL — сохранить повторы.
+INTERSECT — пересечение; EXCEPT — первое без второго, порядок важен.
+Нужны одинаковое число столбцов и совместимые типы; соответствие по позиции.
+SELECT id,price,
+ AVG(price) OVER(PARTITION BY category_id) AS category_avg,
+ ROW_NUMBER() OVER(PARTITION BY category_id ORDER BY price DESC NULLS LAST,id) AS rn
+FROM products;
+Окна сохраняют строки. PARTITION BY — отдельные окна; ORDER BY внутри — порядок расчёта.
+ROW_NUMBER — номера; RANK — равные места с пропусками; DENSE_RANK — без пропусков.
+Уникальный id в ранжировании устраняет равные места.
+LAG/LEAD(column) OVER(...) — предыдущее/следующее значение внутри окна.
+SUM(price) OVER(ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+— накопительный итог; ROWS BETWEEN 2 PRECEDING AND CURRENT ROW — три строки.
+WHERE выполняется до окон. Фильтровать окно — внешним запросом/CTE.
+ROWS/RANGE и равные ключи глубоко не закрепляли.
+
+8. ТИПЫ, КЛЮЧИ, СХЕМА
+int/integer — целое 4 байта; bigint — 8 байт; numeric — точное, в том числе дробное.
+numeric(10,2): 10 цифр всего, 2 после точки. real/double precision — приближённые.
+text/varchar, boolean, даты/время, uuid, bytea, jsonb, массивы и др. — обзорно.
+1/3=0 при целых; 1.0/3 даёт дробь. x::numeric — приведение типа.
+power(2,3)=8; sqrt(81)=9. Тип промежуточных вычислений важен для переполнения.
+PRIMARY KEY: UNIQUE + NOT NULL; один на таблицу, может быть составным.
+UNIQUE: дополнительных несколько, по умолчанию допускает несколько NULL.
+NOT NULL не запрещает ''. CHECK отвергает false, но допускает unknown.
+DEFAULT для пропуска, не вместо явного NULL. Новое DEFAULT не меняет старые строки.
+FOREIGN KEY(category_id) REFERENCES categories(id)
+— значение должно существовать у родителя; это не JOIN, не копирование и не указатель.
+Ссылаться можно на подходящий UNIQUE. FK объявляется у ссылающейся таблицы.
+ON DELETE/UPDATE: NO ACTION, CASCADE, SET NULL; последний требует допустимости NULL.
+ON UPDATE касается ссылочного ключа, не произвольного изменения родителя.
+PRIMARY KEY(book_id,tag_id): уникальна пара, по отдельности повторы допустимы.
+Таблица связей с двумя FK — многие-ко-многим.
+IDENTITY: GENERATED ALWAYS AS IDENTITY или BY DEFAULT; генерация отдельно от PK.
+Пропуски номеров допустимы; rollback обычной вставки не возвращает номер sequence.
+Ручной ID не сдвигает sequence автоматически.
+Основы нормализации обсуждали; формальные формы отложены.
+Цена покупки хранится отдельно от текущей цены каталога.
+
+9. INSERT / UPDATE / DELETE / ALTER
+INSERT INTO categories(id,name) VALUES(10,'Пример') RETURNING id,name;
+UPDATE products SET stock=stock-1 WHERE id=1 AND stock>=1 RETURNING id,stock;
+DELETE FROM products WHERE id=100 RETURNING *;
+RETURNING не COMMIT. 0 изменённых строк — не SQL-ошибка. Без WHERE меняются все строки.
+INSERT INTO practice_counters(name,value) VALUES('downloads',5)
+ON CONFLICT(name) DO UPDATE SET value=practice_counters.value+EXCLUDED.value;
+EXCLUDED — поступившая строка; table.column — существующая. UPSERT не исправляет FK/NOT NULL.
+ALTER TABLE products ADD COLUMN description text;
+ALTER TABLE products ALTER COLUMN stock SET DEFAULT 0;
+ALTER TABLE products ALTER COLUMN price DROP NOT NULL;
+ALTER TABLE products ADD CONSTRAINT nonempty_name CHECK(name<>'');
+ALTER TABLE products DROP CONSTRAINT nonempty_name;
+ADD CHECK обычно проверяет старые строки. ALTER меняет схему, UPDATE — данные.
+TRUNCATE table_name RESTART IDENTITY;
+— все строки, без WHERE/RETURNING; строгая блокировка, особенности FK; откатывается.
+DROP TABLE table_name; — структура и данные. DROP CASCADE удаляет зависимые объекты;
+ON DELETE CASCADE удаляет строки — это другая операция.
+
+10. ТРАНЗАКЦИИ, MVCC, ИЗОЛЯЦИЯ
+BEGIN;
+UPDATE practice_accounts SET balance=balance+20 WHERE id=1;
+SAVEPOINT point_a;
+UPDATE practice_accounts SET balance=balance+30 WHERE id=2;
+ROLLBACK TO point_a;
+COMMIT;
++30 отменено, +20 подтверждено. ROLLBACK TO не возвращает выполнение кода назад.
+Полный ROLLBACK отменяет всю транзакцию. После COMMIT откатить её им нельзя.
+SQL-ошибка обычно делает транзакцию аварийной: ROLLBACK или откат к старому savepoint.
+Повторный BEGIN внутри транзакции не создаёт новую.
+ACID: атомарность, согласованность, изоляция, долговечность; не все бизнес-правила знает БД.
+Команды одной транзакции — в одном соединении; SELECT pg_backend_pid(); показывает PID.
+DataGrip Tx: Auto допускает явный BEGIN. Свои изменения видны, чужие неподтверждённые — нет.
+MVCC: версии строк; снимок определяет видимость, а не копирует всю БД.
+BEGIN; — при обычных настройках READ COMMITTED; можно явно:
+BEGIN ISOLATION LEVEL READ COMMITTED;
+— новый снимок на каждый обычный запрос; следующий видит новые чужие commit.
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+— снимок с первого запроса к данным до конца транзакции, свои изменения видны;
+изменение/блокировка обновлённой после снимка строки может дать ошибку 40001.
+BEGIN ISOLATION LEVEL SERIALIZABLE;
+— результат подтверждённых транзакций должен соответствовать выполнению целиком по очереди.
+Физически они работают одновременно. Бизнес-проверки всё равно пишет разработчик.
+Опыт: оба врача прочитали count=2 и сняли разных врачей — обеим подтвердиться нельзя.
+
+11. КОНКУРЕНТНОСТЬ, RETRY, НАДЁЖНОСТЬ
+SET balance=1250 — готовое число может затереть чужую запись.
+SET balance=balance+20 — вычисление из обновляемой строки.
+На READ COMMITTED второй UPDATE той же строки ждёт первую транзакцию, после её COMMIT
+повторно проверяет WHERE на новой версии и применяет изменение, если условие подходит.
+SELECT * FROM practice_accounts WHERE id=1 FOR UPDATE;
+— блокирует выбранную строку до COMMIT/ROLLBACK. Своей транзакции менять её можно.
+Другие UPDATE/DELETE/FOR UPDATE могут ждать; обычный SELECT продолжает чтение версии.
+Без явной транзакции в Auto блокировка не защищает дальнейшие отдельные команды.
+Deadlock: A держит 1, ждёт 2; B держит 2, ждёт 1. Одна транзакция прерывается (40P01).
+Профилактика — единый порядок блокировки, например меньший ID всегда раньше.
+40001 — ошибка сериализации. Retry всей операции: чтение, проверка, изменения, COMMIT.
+Повтор в новой транзакции, ограниченный по попыткам/времени; не всякая ошибка требует retry.
+Обрыв связи при COMMIT: неизвестный исход, подтверждение могло произойти без ответа.
+Идемпотентность: один постоянный ID логической операции при всех повторах.
+ID, изменение и сохранённый результат — в одной транзакции; дубль не повторяет эффект.
+Redis отдельно от PostgreSQL не даёт атомарности двух хранилищ.
+Долгие транзакции держат блокировки/соединения и могут мешать очистке старых версий VACUUM.
+Внешняя оплата не откатывается ROLLBACK PostgreSQL; тайм-аут не гарантирует её отмену.
+Реализацию retry/идемпотентности кодом ещё закрепим в Go.
+
+12. ФУНКЦИИ SQL И PL/pgSQL
+CREATE OR REPLACE FUNCTION public.stock_value(p_price numeric,p_stock integer)
+RETURNS numeric LANGUAGE sql IMMUTABLE STRICT
+AS $$ SELECT p_price*p_stock; $$;
+SELECT public.stock_value(100,3);
+SQL-функция возвращает последний запрос; скалярная — первую строку/NULL при отсутствии;
+RETURNS TABLE — все строки. Несколько команд допустимы. Объект сохраняется в БД.
+OR REPLACE меняет определение той же сигнатуры, но не позволяет сменить тип результата.
+DROP FUNCTION IF EXISTS public.stock_value(numeric,integer);
+Типы входных параметров различают перегрузки; name() означает ноль параметров.
+Без скобок удалить можно, если имя однозначно.
+
+CREATE OR REPLACE FUNCTION public.take_stock(p_id integer,p_quantity integer)
+RETURNS integer LANGUAGE plpgsql VOLATILE AS $$
+DECLARE v_stock integer;
+BEGIN
+  IF num_nulls(p_id,p_quantity)>0 OR p_quantity<=0 THEN
+    RAISE EXCEPTION 'Некорректные параметры';
+  END IF;
+  UPDATE public.products p SET stock=p.stock-p_quantity
+  WHERE p.id=p_id AND p.is_active AND p.stock>=p_quantity
+  RETURNING p.stock INTO v_stock;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Продажа невозможна'; END IF;
+  RETURN v_stock;
+END;
+$$;
+DECLARE — переменные, по умолчанию NULL; := или = — присваивание.
+IF ... THEN ... ELSIF ... THEN ... ELSE ... END IF;
+BEGIN без ;, END; с ;. Внутренний BEGIN — блок кода, не транзакция.
+Обычные функции не выполняют COMMIT/ROLLBACK: их задаёт вызывающий код снаружи.
+SELECT p.stock INTO v_stock FROM products p WHERE p.id=p_id;
+FOUND: SELECT INTO получил строку / UPDATE изменил хотя бы одну; не флаг успеха SQL.
+Следующая соответствующая команда перезаписывает FOUND; каждый вызов функции начинает с false.
+PERFORM запрос; — выполнить без выдачи результата, тоже обновляет FOUND.
+RETURN значение; — закончить скалярную функцию. RETURNS void — полезного результата нет.
+RAISE EXCEPTION 'Товар %, скидка 10%%', p_id;
+— ошибка, не возврат; % подстановка, %% символ %. В Go обычно придёт error.
+EXCEPTION WHEN unique_violation THEN RETURN false;
+— фрагмент обработчика после команд блока. Несколько WHEN; можно объединять через OR.
+Другие типы: check_violation, not_null_violation, foreign_key_violation.
+Перехват откатывает изменения данных ВСЕГО защищённого блока, но не локальные переменные.
+Неперехваченная ошибка отменяет изменения вызова; явная транзакция становится аварийной.
+
+13. ВОЗВРАТ ТАБЛИЦ, ЦИКЛЫ, РЕКУРСИЯ
+RETURNS TABLE(product_id integer,product_name text,status text)
+— имена выходных столбцов одновременно переменные внутри PL/pgSQL.
+RETURN QUERY SELECT p.id,p.name,... FROM products p;
+— добавляет все строки запроса, функцию не завершает.
+product_id := item.id; product_name := item.name; status := 'ready'; RETURN NEXT;
+— добавляет одну строку из выходных переменных, не из последнего SELECT.
+После RETURN NEXT переменные не очищаются. RETURN; завершает табличную функцию.
+В LANGUAGE SQL для таблицы достаточно последнего SELECT, без RETURN QUERY.
+Уточняй p.stock: имена столбцов и выходных переменных могут конфликтовать.
+DECLARE item record;
+FOR item IN SELECT p.* FROM products p LOOP
+  -- item — очередная строка; item.id — её поле; псевдоним p внутри тела не переменная
+END LOOP;
+При нескольких одинаковых именах полей задавай разные AS в SELECT.
+WHILE условие LOOP ... END LOOP;
+LOOP ... EXIT WHEN условие; ... END LOOP;
+CONTINUE — следующая итерация; EXIT — выход из цикла; RETURN — из функции.
+CONTINUE WHEN условие; — условный пропуск. Не ставить EXIT перед нужным RETURN NEXT.
+Рекурсия функции — вызов самой себя, каждый вызов имеет свои переменные.
+Нужны базовый случай, приближение к нему и контроль переполнения/глубины.
+RETURNS bigint не превращает арифметику двух integer автоматически в bigint.
+STRICT: любой аргумент NULL -> тело не выполняется, скалярный результат NULL.
+На NULL нужна ошибка? Тогда STRICT не подходит.
+IMMUTABLE: тот же результат при тех же аргументах всегда, без изменения данных.
+STABLE: тот же результат для тех же аргументов в пределах SQL-команды, только чтение.
+VOLATILE: возможны изменения данных/результата внутри команды, по умолчанию.
+Это обещания планировщику, не произвольные переключатели ускорения.
+
+14. ИНДЕКСЫ
+Индекс — отдельная структура ключей и ссылок на версии строк; таблицу не заменяет.
+CREATE INDEX строит её по данным; затем PostgreSQL обслуживает сам, в том числе при записи.
+CREATE INDEX example_price_idx ON products USING btree(price);
+B-tree — многопутевое сбалансированное дерево, не бинарное. USING btree можно опустить.
+Поддерживает равенство, диапазоны, NULL, порядок. Большая доля строк часто выгоднее Seq Scan.
+CREATE INDEX example_cat_price_idx ON products(category_id,price);
+— сначала категория, внутри цена. Подходит WHERE category_id=42 ORDER BY price LIMIT 10.
+Не заменяет автоматически (price) для общего ORDER BY price.
+Равенства по первым ключам + диапазон по следующему хорошо ограничивают поиск.
+Поздние ключи могут слабее сокращать обход; без первого ключа индекс не всегда бесполезен
+(в новых версиях есть skip scan). Порядок AND в WHERE порядок индекса не меняет.
+Прямой проход (a ASC,b ASC), обратный (a DESC,b DESC).
+Смешанный порядок задаётся явно: ON products(category_id ASC,price DESC).
+При фиксированной категории обычный (category_id,price) можно читать назад по цене.
+NULLS FIRST/LAST задаётся и в индексе: сопоставляй с ORDER BY, даже при NOT NULL.
+Без ORDER BY порядок выдачи не гарантирован.
+CREATE UNIQUE INDEX example_uidx ON products(name,price);
+— уникальна пара значений, не каждое отдельно; имя индекса здесь ни при чём.
+NULLS NOT DISTINCT считает NULL одинаковыми для уникальности, но не запрещает NULL.
+PRIMARY KEY/UNIQUE создают уникальный B-tree; FK не создаёт индекс ссылающегося столбца.
+CREATE INDEX example_partial_idx ON products(price) WHERE is_active;
+— только активные в индексе; остальные остаются в таблице без ограничения этого индекса.
+Планировщик должен доказать соответствие условий запроса условию частичного индекса.
+CREATE INDEX example_expression_idx ON products(lower(name));
+— ключом становится выражение; подходит WHERE lower(name)='мышь', name не меняется.
+Функции в выражении должны быть IMMUTABLE.
+CREATE UNIQUE INDEX example_active_name_uidx ON products(lower(name)) WHERE is_active;
+— уникальные без учёта регистра имена только среди активных; неактивные могут повторяться.
+CREATE INDEX example_cover_idx ON products(category_id,price DESC)
+INCLUDE(id,name) WHERE is_active;
+— INCLUDE копирует дополнительные данные в листья, не делает их ключами.
+Может дать Index Only Scan; Heap Fetches зависит от карты видимости MVCC.
+Покрывающий индекс — относительно запроса. Больше размер/цена обслуживания.
+CREATE INDEX CONCURRENTLY example_live_idx ON products(price);
+— без блокировки обычной записи на весь период построения; больше работы и ожиданий,
+два прохода, нельзя внутри BEGIN, после сбоя возможен INVALID-индекс.
+Обычный CREATE INDEX при построении блокирует запись, но допускает обычное чтение.
+DROP INDEX public.example_live_idx; — данные таблицы сохраняются.
+
+Другие методы: обзор, не все закреплены практикой.
+Hash — равенство одного ключа, без UNIQUE/порядка; 32-битные хеши, коллизии перепроверяются.
+B-tree — обычная отправная точка; преимущество Hash нужно измерить.
+GIN — элементы содержимого -> наборы строк: JSONB, массивы, полнотекстовый поиск.
+JSONB @> — «содержит структуру»; GIN не ускоряет любое выражение над тем же JSON.
+GiST — дерево поисковых областей: диапазоны/пересечения/геометрия/расстояния.
+SP-GiST — специализированное разбиение пространства; операции зависят от типа данных.
+BRIN — сводки по диапазонам физических страниц, компактный; полезен при связи значений
+с порядком хранения (например время событий). GiST организует объекты, BRIN — участки таблицы.
+
+15. EXPLAIN, СТАТИСТИКА, ОБСЛУЖИВАНИЕ
+EXPLAIN SELECT * FROM products WHERE is_active; -- план, без выполнения
+EXPLAIN (ANALYZE,BUFFERS) SELECT * FROM products WHERE is_active; -- реальное выполнение
+cost=a..b — оценка до первой строки/полного завершения узла, не миллисекунды.
+rows до actual — ожидаемый ВЫХОД, не все проверенные строки.
+actual rows — средний выход за выполнение; loops — число выполнений, их произведение — всего.
+actual time=a..b — среднее время до первой строки/завершения в мс.
+Время родителя включает потомков, не суммировать все времена.
+Rows Removed by Filter — отброшенные, при loops тоже среднее с округлением.
+Buffers: shared hit — обращения к кешу PostgreSQL; read — загрузки, возможно из кеша ОС.
+dirtied — страницы стали изменёнными; written — записаны этим выполнением.
+temp read/written — временные файлы. Это обращения, не разные страницы и не строки.
+Буферы родителя включают потомков, не суммировать все строки Buffers.
+Seq Scan — вся таблица; Index Scan — индекс + строки таблицы.
+Index Only Scan — значения из индекса, но возможны Heap Fetches для видимости.
+Bitmap Scan — набор расположений -> чтение страниц таблицы; порядок индекса теряется.
+Nested Loop — внутренний поиск для каждой внешней строки: смотри loops.
+Hash Join — временная хеш-таблица, не Hash-индекс; важны память и Batches.
+Merge Join — соединение упорядоченных потоков, учитывай цену сортировки.
+Sort: quicksort в памяти; top-N heapsort удерживает N лучших, проверяя весь вход;
+external merge использует временные файлы, Disk — их объём. Это не обязательно ошибка.
+HashAggregate — состояния групп в хеш-таблице; память зависит от групп/агрегатов.
+GroupAggregate — группы из упорядоченного потока.
+Partial — промежуточные итоги участников, Finalize — окончательное объединение.
+Gather собирает потоки, Gather Merge сливает с сохранением порядка.
+SHOW work_mem;
+SET work_mem='32MB'; -- текущее соединение
+SET LOCAL work_mem='32MB'; -- внутри транзакции, до её завершения
+SELECT current_user;
+ALTER ROLE postgres SET work_mem='32MB'; -- пример для роли postgres, новые соединения
+ALTER ROLE postgres RESET work_mem;
+work_mem — бюджет операции, не всего сервера; параллельные операции умножают расход.
+ANALYZE public.practice_index_products;
+— обновить статистику данных (частоты, NULL, разные значения, гистограммы), не историю скорости.
+CREATE STATISTICS example_stats (mcv,dependencies,ndistinct)
+ON category_id,is_active FROM public.practice_index_products;
+ANALYZE public.practice_index_products;
+MCV = Most Common Values: список частых значений/сочетаний с частотами.
+dependencies — зависимости столбцов; ndistinct — число сочетаний, полезно для оценки групп.
+CREATE объявляет объект, ANALYZE собирает содержимое. Статистика — не индекс.
+Пример: 1% категории и 1% активных не обязательно дают 0.01% вместе; у нас давали 1%.
+ALTER TABLE public.practice_index_products ALTER COLUMN price SET STATISTICS 500;
+— подробность следующего ANALYZE, не универсальное ускорение.
+VACUUM (ANALYZE) public.practice_index_products;
+— очистка доступных старых версий + visibility map + статистика; вне BEGIN.
+Обычный VACUUM не обязан уменьшить файл: освобождает место для повторного использования.
+Оптимизация: план -> оценки против факта -> лишние чтения/loops/сортировки
+-> статистика/запрос/индексы -> обоснованное изменение -> повторный замер.
+
+16. ДИАГНОСТИКА pg_... — СПРАВКА, НЕ ДЛЯ ЗАУЧИВАНИЯ
+SELECT tablename,indexname,indexdef FROM pg_indexes
+WHERE schemaname='public' ORDER BY tablename,indexname;
+SELECT attname,null_frac,n_distinct,most_common_vals,most_common_freqs,histogram_bounds,correlation
+FROM pg_stats WHERE schemaname='public' AND tablename='practice_index_products';
+-- n_distinct>0: число значений; <0: доля от строк со знаком минус; -1: примерно все разные.
+-- correlation здесь — связь с физическим порядком, не с другим столбцом.
+SELECT statistics_name,attnames,kinds,most_common_vals,most_common_freqs
+FROM pg_stats_ext WHERE schemaname='public' AND tablename='practice_index_products';
+SELECT relname,seq_scan,idx_scan,n_live_tup,n_dead_tup,last_analyze,last_autoanalyze
+FROM pg_stat_user_tables WHERE schemaname='public';
+SELECT relname,indexrelname,idx_scan,idx_tup_read,idx_tup_fetch
+FROM pg_stat_user_indexes WHERE schemaname='public';
+-- Счётчики использования; idx_scan=0 сам по себе не повод удалять индекс.
+SELECT pg_size_pretty(pg_table_size('public.practice_index_products')) AS table_size,
+ pg_size_pretty(pg_indexes_size('public.practice_index_products')) AS indexes_size,
+ pg_size_pretty(pg_total_relation_size('public.practice_index_products')) AS total_size;
+SELECT pg_size_pretty(pg_relation_size('public.practice_index_products_price_idx'));
+-- Последняя команда — размер конкретного индекса, предыдущая — таблицы/индексов/всего.
+EXPLAIN (ANALYZE,BUFFERS,VERBOSE) SELECT * FROM products; -- подробнее объекты/выражения
+EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT * FROM products; -- машиночитаемый план
+EXPLAIN (ANALYZE,BUFFERS,TIMING OFF) SELECT * FROM products; -- без поузловых таймеров
+
+17. МИГРАЦИИ, ИМПОРТ И ЧТО ДАЛЬШЕ
+Миграции — версионированные инструкции изменения схемы/иногда данных, хранятся в Git.
+Не копия рабочей базы. Инструмент (goose и др.) ведёт учёт и применяет новые версии.
+001 создать таблицу -> 002 добавить столбец -> 003 заполнить старые строки.
+Применённые файлы не переписывать: добавлять новые. Up — вперёд, Down — обратные действия.
+Down с DROP не восстанавливает удалённые данные. Нужны тесты обновления существующей БД.
+Goose: комментарий -- +goose Up и необязательный -- +goose Down на отдельных строках.
+Миграции часто транзакционные; CONCURRENTLY требует выполнения вне транзакции.
+Учитывать блокировки и совместимость версий приложения; изменение вводить поэтапно.
+Импорт/слияние с другого сервера: COPY/\copy -> промежуточная таблица -> INSERT SELECT
+с осознанным ON CONFLICT. Согласовать смысл ID/FK. Backup/репликация — другие задачи.

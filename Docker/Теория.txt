@@ -1,0 +1,202 @@
+Раздел 1. Образы, контейнеры и жизненный цикл
+
+✅ Docker CLI отправляет команды Docker Engine. Registry хранит образы.
+Образ — шаблон со слоями. Контейнер — экземпляр образа со своими настройками и записываемым слоем.
+В ubuntu:24.04 имя образа — ubuntu, тег — 24.04. Тег может указывать на обновлённый образ. Digest идентифицирует конкретное содержимое.
+
+docker pull ubuntu:24.04                  # скачать образ из Docker Hub
+docker image ls                           # посмотреть локальные образы
+docker run -d --init --name lab-ubuntu ubuntu:24.04 sh -c 'echo ready; exec sleep infinity'
+docker ps                                 # работающие контейнеры
+docker ps -a                              # также остановленные
+docker logs --tail 30 lab-ubuntu          # последние 30 строк вывода контейнера
+docker inspect lab-ubuntu                 # настройки, состояние, сеть и mounts в 
+docker exec -it lab-ubuntu sh             # открыть shell в работающем контейнере, выйти через exit
+docker stop lab-ubuntu                    # остановить контейнер
+docker start lab-ubuntu                   # запустить тот же контейнер
+
+pull скачивает образ. run создаёт и запускает новый контейнер, а start запускает существующий.
+-d запускает контейнер в фоне, --name задаёт имя, --init запускает init-процесс, который передаёт сигналы дочернему процессу.
+sh -c выполняет строку как команду. echo выводит ready в stdout, который виден через docker logs.
+Встроенная команда оболочки exec заменяет её на sleep, чтобы контейнер продолжал работать.
+Для docker exec контейнер должен работать.
+-i сохраняет открытым ввод, -t выделяет терминал. В минимальном образе sh может отсутствовать.
+Проверка. Почему docker exec после stop выдаёт ошибку? Запусти контейнер снова и проверь, изменился ли его ID.
+
+После проверки останови и удали учебный контейнер. docker rm удалит и его записываемый слой.
+docker stop lab-ubuntu
+docker rm lab-ubuntu
+
+Раздел 2. Dockerfile и сборка Go
+
+✅ docker build -t judge-api:dev . — собрать образ. -t задаёт имя и тег, . задаёт контекст сборки.
+COPY может брать файлы из контекста. Добавь в .dockerignore .git, .env, judge-backup.sql и каталог с артефактами.
+Сначала копируем go.mod/go.sum и скачиваем зависимости. Изменение только исходников позволяет переиспользовать этот слой.
+
+Пример Dockerfile. Он предполагает go.mod, go.sum и package main в ./cmd/api. Версию Go и путь к пакету подставь из проекта.
+
+    FROM golang:1.26 AS builder
+    WORKDIR /src
+    COPY go.mod go.sum ./
+    RUN go mod download
+    COPY . .
+    RUN CGO_ENABLED=0 go build -trimpath -o /out/judge-api ./cmd/api
+
+    FROM scratch
+    WORKDIR /app
+    COPY --from=builder /out/judge-api ./judge-api
+    COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+    USER 10001:10001
+    EXPOSE 8080
+    ENTRYPOINT ["/app/judge-api"]
+
+FROM выбирает базу, WORKDIR — рабочий каталог, COPY копирует файлы, RUN выполняется при сборке.
+USER задаёт пользователя процесса, EXPOSE описывает порт, ENTRYPOINT в форме массива запускает бинарник напрямую.
+CMD задаёт команду по умолчанию или аргументы для ENTRYPOINT. ENV задаёт переменную для последующих шагов сборки и значение по умолчанию при запуске. ARG задаёт параметр сборки.
+Этот runtime содержит бинарник и CA-сертификаты для TLS. Если нужны CGO, системные библиотеки или дополнительные файлы, подбери подходящий runtime и добавь их явно.
+
+Раздел 3. Конфигурация и остановка
+
+✅ docker run --env PORT=8080 judge-api:dev — передать PORT процессу при запуске. Приложение должно читать переменную.
+--env-file ./api.env передаёт переменные из файла. Для секретов сборки используй BuildKit secret mounts вместо ARG и ENV.
+Перед запуском от USER 10001:10001 проверь права на файлы и каталоги, которые приложение читает или меняет.
+
+docker stop -t 20 ИМЯ                    # дать процессу до 20 секунд на завершение
+
+Docker отправляет сигнал главному процессу контейнера (обычно SIGTERM), затем при превышении таймаута — SIGKILL.
+Go-приложение должно обработать сигнал, прекратить приём новых запросов и завершить текущие в пределах своего таймаута.
+Проверка на стенде — остановить API во время запроса и по логам убедиться, что завершение прошло ожидаемо.
+
+Раздел 4. Сети и порты
+
+✅ -p 127.0.0.1:8080:80 публикует порт 80 контейнера на порту 8080 хоста, только на loopback хоста.
+EXPOSE сам порт не публикует. Внутри контейнера сервис обычно слушает 0.0.0.0:ПОРТ, чтобы принимать подключения с его сетевого интерфейса.
+
+Для сетевого стенда берём готовый Nginx из официального образа nginx:stable-trixie на Debian.
+BusyBox используется для одного HTTP-запроса через встроенный wget. Флаг --rm удалит этот тестовый контейнер после завершения.
+
+docker network create lab-net
+docker run -d --name lab-net-web --network lab-net -p 127.0.0.1:8080:80 nginx:stable-trixie
+docker network inspect lab-net            # увидеть подключённые контейнеры
+docker run --rm --network lab-net busybox:1.37 wget -qO- http://lab-net-web/
+
+wget выводит страницу Nginx из другого контейнера той же сети. -q отключает служебный вывод, -O- пишет ответ на экран.
+Внутри пользовательской bridge-сети контейнеры обращаются друг к другу по именам. В Compose API подключается к db:5432.
+localhost внутри контейнера указывает на сам контейнер. Публиковать порт БД для связи API → БД не нужно.
+При сбое проверяй из сети приложения: разрешается ли имя, есть ли слушатель на порту, отвечает ли он до таймаута.
+Удаление после опыта:
+docker stop lab-net-web
+docker rm lab-net-web
+docker network rm lab-net
+
+Раздел 5. Данные и резервная копия
+
+✅ Записываемый слой сохраняется при stop/start и исчезает при удалении контейнера.
+Named volume живёт отдельно. Bind mount подключает путь хоста. Tmpfs хранит временные данные в памяти на время работы контейнера.
+Mount может скрыть файлы образа, которые были по тому же пути. Доступ определяется правами пользователя процесса.
+
+docker volume ls                         # список volumes
+docker volume inspect ИМЯ                # параметры выбранного volume
+
+Выполняй практику ниже после запуска стенда из раздела 6.
+docker compose up -d --force-recreate db пересоздаёт контейнер БД с тем же named volume.
+Бэкап и восстановление в отдельную БД judge_restore в том же тестовом PostgreSQL:
+
+docker compose exec -T db pg_dump -U judge -d judge > judge-backup.sql
+docker compose exec -T db createdb -U judge -T template0 judge_restore
+docker compose exec -T db psql -X --set ON_ERROR_STOP=on -U judge -d judge_restore < judge-backup.sql
+
+В exec -T отключает псевдотерминал. > пишет дамп на хост и перезаписывает файл с тем же именем, < подаёт дамп на ввод psql.
+Переходи к восстановлению после успешного pg_dump. Проверь результат запросом к judge_restore.
+Обычный compose down сохраняет named volume. down -v может удалить его вместе с данными.
+
+Раздел 6. Compose и готовность приложения
+
+✅ Compose описывает несколько сервисов одним файлом compose.yaml. Пример для Dockerfile из раздела 2.
+В учебном .env задай JUDGE_DB_PASSWORD=example_password API должен читать PORT и DATABASE_URL. Пароль в примере только для стенда.
+
+    services:
+      db:
+        image: postgres:17
+        environment:
+          POSTGRES_USER: judge
+          POSTGRES_DB: judge
+          POSTGRES_PASSWORD: ${JUDGE_DB_PASSWORD:?set JUDGE_DB_PASSWORD}
+        volumes:
+          - pgdata:/var/lib/postgresql/data
+        healthcheck:
+          test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+          interval: 5s
+          timeout: 3s
+          retries: 10
+      api:
+        build: .
+        environment:
+          PORT: "8080"
+          DATABASE_URL: "postgres://judge:example_password@db:5432/judge?sslmode=disable"
+        ports:
+          - "127.0.0.1:8080:8080"
+        depends_on:
+          db:
+            condition: service_healthy
+    volumes:
+      pgdata:
+
+Путь volume указан для postgres:17. Для официального образа 18+ проверь изменившийся путь хранения.
+.env подставляет значения в Compose-файл. environment и env_file задают окружение внутри контейнера.
+В healthcheck двойной $$ оставляет подстановку переменных оболочке внутри db.
+Короткий depends_on задаёт порядок запуска. service_healthy ждёт успешную проверку, но доступность БД после запуска API проверяет сам.
+Миграции можно вынести в отдельный одноразовый сервис. service_completed_successfully позволяет дождаться его успешного завершения.
+
+docker compose config --quiet             # проверить конфигурацию без вывода значений
+docker compose up -d --build              # собрать и поднять стенд в фоне
+docker compose ps -a                      # состояние сервисов, включая завершившиеся
+docker compose logs -f api                 # смотреть новые записи API, выйти через Ctrl+C
+docker compose exec db psql -U judge -d judge -c 'SELECT 1;'
+docker compose down                       # остановить и удалить контейнеры и сеть проекта
+
+Раздел 7. Диагностика и лимиты
+
+✅ Начни с compose ps -a и logs. Потом смотри конфигурацию, сеть, mounts и состояние нужного контейнера.
+
+docker compose logs --tail 30 api
+docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' ИМЯ
+docker stats --no-stream                  # один снимок CPU, памяти и ввода-вывода
+docker system df                          # место под образы, контейнеры, volumes и кеш сборки
+
+Код 137 часто означает завершение по SIGKILL (128 + 9). Причину проверяй по OOMKilled и журналу ядра.
+При docker run можно задать --memory 256m, --cpus 1 и --pids-limit 128. Это лимиты памяти, CPU и числа задач контейнера.
+При crash loop начни с последней ошибки приложения. При занятом порту проверь публикацию, при permission denied — UID и права mount.
+Если образ минимальный, проверяй сеть из отдельного учебного контейнера в той же сети.
+
+Раздел 8. Платформы, registry и CI
+
+✅ На Mac с Apple Silicon локальная сборка обычно arm64. Для Linux-сервера проверь целевую архитектуру.
+
+docker buildx build --platform linux/amd64 --load -t judge-api:amd64 .
+docker image inspect --format '{{.Os}}/{{.Architecture}}' judge-api:amd64
+
+--platform выбирает целевую платформу, --load загружает результат одноархитектурной сборки в локальное хранилище.
+Для сборки другой архитектуры нужны эмуляция или кросс-компиляция. С CGO учитывай целевые библиотеки и компилятор.
+CI: тесты → сборка → публикация в свой registry с тегом коммита → деплой проверенного образа. Сохрани digest предыдущей версии.
+Пример публикации после входа в свой registry. Замени адрес, путь и тег на свои:
+docker tag judge-api:amd64 registry.example.com/team/judge-api:commit-abc123
+docker push registry.example.com/team/judge-api:commit-abc123
+BuildKit cache mounts помогают переиспользовать кеш модулей и компиляции. Сравни холодную и повторную сборку и проверь, какие слои закешировались.
+
+Раздел 9. Привилегии и эксплуатация
+
+✅ Запускай приложение от отдельного UID, подключай только нужные каталоги, ограничивай capabilities и права записи.
+Учебный пример запуска с ограничениями. Флаг --rm удалит тестовый контейнер после выполнения id.
+
+docker run --rm --user 10001:10001 --read-only --cap-drop ALL \
+  --security-opt no-new-privileges ubuntu:24.04 id
+
+--read-only закрывает запись в корневую файловую систему контейнера, --cap-drop ALL снимает capabilities.
+no-new-privileges запрещает получать дополнительные привилегии через exec. Если приложению нужна запись, выдели конкретный writable mount.
+Docker socket и --privileged дают широкие полномочия. Проверяй базовый образ и зависимости, сканируй образ и держи секреты вне него.
+Ограничивай рост логов и проверяй здоровье сервиса после обновления. Откат образа не возвращает схему БД к прежней версии.
+Проверка на стенде — задеплоить новую версию, обнаружить сбой по проверкам и вернуть предыдущий образ, совместимый со схемой.
+
+Раздел 10. Изоляция посылок в online judge: Docker + NsJail
+
